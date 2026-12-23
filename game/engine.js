@@ -1,4 +1,8 @@
 // BotArena engine: sealed-bid delivery duels, fully deterministic.
+// Revision note: ceilings first ignored order size, so a 1-unit
+// order could pay 28 and Marge farmed absurd scores. Ceilings
+// now scale with size, and Taktik v2 was retuned around margin
+// per capacity unit after the first comparison showed it losing.
 // A duel is 30 delivery orders. Each order needs 1-5 capacity
 // units and pays at most its ceiling (8-28 points). Each bot
 // starts with 24 capacity. On every order both bots see the size,
