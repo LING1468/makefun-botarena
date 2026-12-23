@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BotArena — replayable bot duels</title>
+<style>
+  body { margin: 0; background: #0b0e16; color: #e9ecef;
+         font-family: Verdana, sans-serif; display: grid; place-items: center; }
+  #stage { width: min(98vw, 1060px); margin-top: 14px; }
+  #stage svg { width: 100%; height: auto; display: block; border-radius: 14px;
+               box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+         margin: 14px 8px 4px; align-items: center; }
+  button, select, input { font: inherit; font-size: 15px; padding: 8px 14px;
+    border-radius: 999px; border: 1px solid #3b4560; background: #1c2233;
+    color: #f1f3f5; cursor: pointer; }
+  button:hover, button.on { background: #2e7de6; border-color: #2e7de6; }
+  input { width: 90px; cursor: text; }
+  p { color: #868e96; text-align: center; max-width: 900px; margin: 8px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="bar" id="tabs">
+  <button data-screen="duel" class="on">⚔️ Live duel</button>
+  <button data-screen="replay">⏪ Replay</button>
+  <button data-screen="board">🏆 Leaderboard</button>
+  <button data-screen="compare">🔬 Version comparison</button>
+  <button data-screen="dev">🛠 Developer</button>
+</div>
+<div class="bar">
+  <select id="botA"></select><span>vs</span><select id="botB"></select>
+  <label>seed <input id="seed" type="number" value="4242"></label>
+  <button id="newDuel">New duel</button>
+  <button id="back">◀ Step</button>
+  <button id="play">▶ Play</button>
+  <button id="step">Step ▶</button>
+  <button id="export">Export log JSON</button>
+  <label><button id="importBtn">Import log JSON</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden></label>
+</div>
+<p>Sealed-bid delivery duels: 30 orders, 24 capacity each, lowest valid
+bid wins the order and earns bid minus cost. Every sequence is played
+twice with seats swapped. Same seed, same bots, same duel — replay any
+loss move by move and read why each order was won or lost.</p>
+<script type="module">
+import { BOTS, botById, runDuel } from "./engine.js";
+import {
+  duelScreen, leaderboardScreen, compareScreen, developerScreen,
+} from "./scene.js";
+
+const stage = document.getElementById("stage");
+const params = new URLSearchParams(location.search);
+let screen = params.get("shot") || "duel";
+let duel = null;
+let cursor = { leg: 0, round: 0 };
+let timer = null;
+
+const selA = document.getElementById("botA");
+const selB = document.getElementById("botB");
+for (const bot of BOTS) {
+  selA.add(new Option(bot.name, bot.id));
+  selB.add(new Option(bot.name, bot.id));
+}
+selA.value = "taktik";
+selB.value = "hai";
+
+function newDuel() {
+  const seed = Number(document.getElementById("seed").value) || 1;
+  duel = runDuel(seed, botById(selA.value), botById(selB.value));
+  cursor = { leg: 0, round: 0 };
+  stop();
+  draw();
+}
+function advance(dir) {
+  let { leg, round } = cursor;
+  round += dir;
+  if (round > 29) { if (leg === 0) { leg = 1; round = 0; } else round = 29; }
+  if (round < 0) { if (leg === 1) { leg = 0; round = 29; } else round = 0; }
+  cursor = { leg, round };
+  draw();
+}
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  document.getElementById("play").textContent = "▶ Play";
+}
+function draw() {
+  document.querySelectorAll("#tabs button").forEach((b) =>
+    b.classList.toggle("on", b.dataset.screen === screen));
+  if (screen === "board") stage.innerHTML = leaderboardScreen();
+  else if (screen === "compare") stage.innerHTML = compareScreen();
+  else if (screen === "dev") stage.innerHTML = developerScreen();
+  else stage.innerHTML = duelScreen(duel, cursor, screen);
+}
+
+document.getElementById("tabs").addEventListener("click", (e) => {
+  const next = e.target.dataset?.screen;
+  if (!next) return;
+  screen = next;
+  stop();
+  draw();
+});
+document.getElementById("newDuel").onclick = () => { screen = "duel"; newDuel(); };
+document.getElementById("step").onclick = () => advance(1);
+document.getElementById("back").onclick = () => advance(-1);
+document.getElementById("play").onclick = (e) => {
+  if (timer) { stop(); return; }
+  e.target.textContent = "⏸ Pause";
+  timer = setInterval(() => {
+    if (cursor.leg === 1 && cursor.round >= 29) { stop(); return; }
+    advance(1);
+  }, 650);
+};
+document.getElementById("export").onclick = () => {
+  const blob = new Blob([JSON.stringify(duel, null, 1)],
+    { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `botarena-duel-${duel.seed}-${duel.hash}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+document.getElementById("importBtn").onclick = () =>
+  document.getElementById("importFile").click();
+document.getElementById("importFile").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const log = JSON.parse(await file.text());
+  // Re-derive the duel from its seed and bots, then check the
+  // hash: an imported log that does not reproduce is refused.
+  const check = runDuel(log.seed, botById(log.bots[0]), botById(log.bots[1]));
+  if (check.hash !== log.hash) {
+    alert("That log does not reproduce from its seed and bots; refusing it.");
+    return;
+  }
+  duel = check;
+  document.getElementById("seed").value = log.seed;
+  selA.value = log.bots[0];
+  selB.value = log.bots[1];
+  cursor = { leg: 0, round: 0 };
+  screen = "replay";
+  draw();
+};
+
+// Screenshot states (?shot=duel|replay|board|compare): the same
+// seeded scenes the entry screenshots were rendered from.
+newDuel();
+if (screen === "duel") cursor = { leg: 0, round: 11 };
+if (screen === "replay") cursor = { leg: 1, round: 17 };
+draw();
+</script>
+</body>
+</html>
